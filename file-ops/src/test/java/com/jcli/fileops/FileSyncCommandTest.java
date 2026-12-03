@@ -11,6 +11,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -86,14 +87,73 @@ class FileSyncCommandTest {
         Files.setLastModifiedTime(target.resolve("keep.txt"), t);
 
         FileSyncCommand cmd = new FileSyncCommand();
-        cmd.execute(new String[]{
+        int rc = cmd.execute(new String[]{
                 "--source", source.toString(),
                 "--target", target.toString(),
                 "--delete"
         });
 
+        assertEquals(0, rc);
         assertFalse(Files.exists(target.resolve("extra.txt")), "extra file should be deleted from target");
         assertTrue(Files.exists(target.resolve("keep.txt")), "keep.txt should remain");
+    }
+
+    @Test
+    void testDeleteRespectsExcludedFilesAndKeepsTheirAncestors() throws Exception {
+        Files.writeString(source.resolve("ignored.log"), "source copy");
+        Files.writeString(target.resolve("ignored.log"), "target copy");
+        Files.setLastModifiedTime(target.resolve("ignored.log"), FileTime.fromMillis(1000));
+        Files.writeString(source.resolve("new.log"), "excluded source only");
+        Files.createDirectories(source.resolve("empty"));
+        Path archive = Files.createDirectories(target.resolve("old/archive"));
+        Files.writeString(archive.resolve("target-only.log"), "local log");
+        Files.writeString(archive.resolve("extra.txt"), "remove me");
+        Files.createDirectories(target.resolve("obsolete/empty"));
+
+        String[] args = {"--source", source.toString(), "--target", target.toString(),
+                "--exclude", ".*\\.log", "--delete"};
+        int rc = new FileSyncCommand().execute(args);
+
+        assertEquals(0, rc);
+        assertEquals("target copy", Files.readString(target.resolve("ignored.log")));
+        assertEquals("local log", Files.readString(archive.resolve("target-only.log")));
+        assertFalse(Files.exists(target.resolve("new.log")));
+        assertFalse(Files.exists(archive.resolve("extra.txt")));
+        assertFalse(Files.exists(target.resolve("obsolete")));
+        assertTrue(Files.isDirectory(target.resolve("empty")));
+    }
+
+    @Test
+    void testDryRunUsesSourcePathExclusionForTargetOnlyDirectory() throws Exception {
+        Path archive = Files.createDirectories(target.resolve("old/archive"));
+        Files.writeString(archive.resolve("notes.txt"), "local notes");
+        Path stale = Files.writeString(target.resolve("stale.txt"), "stale");
+        String pattern = Pattern.quote(source.resolve("old/archive").toString());
+
+        int rc = new FileSyncCommand().execute(new String[]{"--source", source.toString(),
+                "--target", target.toString(), "--exclude", pattern, "--delete", "--dry-run"});
+
+        assertEquals(0, rc);
+        assertEquals("DELETE: null -> " + stale, out.toString().trim());
+        assertTrue(Files.exists(stale));
+        assertEquals("local notes", Files.readString(archive.resolve("notes.txt")));
+    }
+
+    @Test
+    void testRelativeDirectoryExclusionSkipsCopyAndDeletion() throws Exception {
+        Path sourcePrivate = Files.createDirectory(source.resolve("private"));
+        Path targetPrivate = Files.createDirectory(target.resolve("private"));
+        Files.writeString(sourcePrivate.resolve("source.txt"), "source");
+        Files.writeString(targetPrivate.resolve("local.txt"), "local");
+        Files.writeString(source.resolve("public.txt"), "public");
+
+        int rc = new FileSyncCommand().execute(new String[]{"--source", source.toString(),
+                "--target", target.toString(), "--exclude", "private", "--delete"});
+
+        assertEquals(0, rc);
+        assertFalse(Files.exists(targetPrivate.resolve("source.txt")));
+        assertEquals("local", Files.readString(targetPrivate.resolve("local.txt")));
+        assertEquals("public", Files.readString(target.resolve("public.txt")));
     }
 
     @Test

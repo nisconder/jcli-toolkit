@@ -106,7 +106,7 @@ jcli file rename --dir ./images --pattern "(.*)" --replace "$1" --prefix "img_" 
 
 - -s, --source <path>：源目录（必填）
 - -t, --target <path>：目标目录（必填）
-- -x, --exclude <regex>：排除路径正则
+- `-x, --exclude <regex>` 按相对路径或对应的源端路径匹配正则。匹配的文件和目录会跳过复制，使用 `--delete` 时也会保留在目标端。
 - -d, --delete：删除目标目录中多余文件
 - -y, --dry-run：仅预览，不执行
 - -c, --confirm：执行前确认
