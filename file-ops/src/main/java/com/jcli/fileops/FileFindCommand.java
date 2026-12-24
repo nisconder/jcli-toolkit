@@ -12,6 +12,7 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.concurrent.Callable;
+import java.util.regex.Pattern;
 
 @Command(name = "find", description = "Find files in directory", mixinStandardHelpOptions = true)
 public class FileFindCommand implements CliCommand, Callable<Integer> {
@@ -21,7 +22,7 @@ public class FileFindCommand implements CliCommand, Callable<Integer> {
     @Option(names = {"-e", "--ext"}, description = "File extension")
     private String ext;
 
-    @Option(names = {"-n", "--name"}, description = "File name pattern")
+    @Option(names = {"-n", "--name"}, description = "File name pattern (* and ? wildcards)")
     private String namePattern;
 
     @Option(names = {"-s", "--size-gt"}, description = "Size greater than (bytes)")
@@ -69,31 +70,30 @@ public class FileFindCommand implements CliCommand, Callable<Integer> {
             return 1;
         }
 
-        int maxDepth = depthStr != null ? Integer.parseInt(depthStr) : Integer.MAX_VALUE;
+        int maxDepth = depthStr != null ? Math.max(0, Integer.parseInt(depthStr)) : Integer.MAX_VALUE;
+        String suffix = ext == null ? null : "." + ext.toLowerCase(Locale.ROOT);
+        Pattern nameFilter = namePattern == null ? null : compileNamePattern(namePattern);
+        long minSize = sizeGtStr == null ? -1L : parseSize(sizeGtStr);
+        Long maxSize = sizeLtStr == null ? null : parseSize(sizeLtStr);
+        long modifiedSince = newerStr == null ? Long.MIN_VALUE : parseNewer(newerStr);
 
         List<FileInfo> results = new ArrayList<>();
         FileVisitor<Path> visitor = new SimpleFileVisitor<Path>() {
-            private int currentDepth = 0;
-
             @Override
-            public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) {
-                currentDepth++;
-                if (currentDepth > maxDepth) {
-                    currentDepth--;
-                    return FileVisitResult.SKIP_SUBTREE;
-                }
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult postVisitDirectory(Path d, IOException exc) {
-                currentDepth--;
-                return FileVisitResult.CONTINUE;
+            public FileVisitResult postVisitDirectory(Path directory, IOException exc) {
+                return exc == null ? FileVisitResult.CONTINUE : visitFileFailed(directory, exc);
             }
 
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (matches(file, attrs)) {
+                // At maxDepth the JDK also sends directories to visitFile.
+                if (attrs.isDirectory() || attrs.size() <= minSize || (maxSize != null && attrs.size() >= maxSize)
+                        || attrs.lastModifiedTime().toMillis() < modifiedSince) {
+                    return FileVisitResult.CONTINUE;
+                }
+                String name = file.getFileName().toString();
+                if ((suffix == null || name.toLowerCase(Locale.ROOT).endsWith(suffix))
+                        && (nameFilter == null || nameFilter.matcher(name).matches())) {
                     results.add(new FileInfo(file, attrs));
                 }
                 return FileVisitResult.CONTINUE;
@@ -107,7 +107,7 @@ public class FileFindCommand implements CliCommand, Callable<Integer> {
         };
 
         try {
-            Files.walkFileTree(startDir, visitor);
+            Files.walkFileTree(startDir, Set.of(), maxDepth, visitor);
         } catch (IOException e) {
             Logger.error("Failed to walk directory: " + e.getMessage());
             return 1;
@@ -124,43 +124,14 @@ public class FileFindCommand implements CliCommand, Callable<Integer> {
         return 0;
     }
 
-    private boolean matches(Path file, BasicFileAttributes attrs) {
-        String fileName = file.getFileName().toString();
-
-        if (ext != null) {
-            if (!fileName.toLowerCase().endsWith("." + ext.toLowerCase())) {
-                return false;
-            }
-        }
-
-        if (namePattern != null) {
-            if (!fileName.matches(namePattern.replace("*", ".*").replace("?", "."))) {
-                return false;
-            }
-        }
-
-        long size = attrs.size();
-        if (sizeGtStr != null) {
-            long sizeGt = parseSize(sizeGtStr);
-            if (size <= sizeGt) return false;
-        }
-        if (sizeLtStr != null) {
-            long sizeLt = parseSize(sizeLtStr);
-            if (size >= sizeLt) return false;
-        }
-
-        if (newerStr != null) {
-            long modifiedTime = parseNewer(newerStr);
-            if (attrs.lastModifiedTime().toMillis() < modifiedTime) {
-                return false;
-            }
-        }
-
-        return true;
+    private static Pattern compileNamePattern(String glob) {
+        // Only * and ? are wildcards. Quote literal dots, brackets, plus signs, etc.
+        String quoted = Pattern.quote(glob.replaceAll("\\*+", "*"));
+        return Pattern.compile(quoted.replace("*", "\\E.*\\Q").replace("?", "\\E.\\Q"), Pattern.DOTALL);
     }
 
     private long parseSize(String sizeStr) {
-        sizeStr = sizeStr.toLowerCase();
+        sizeStr = sizeStr.toLowerCase(Locale.ROOT);
         long multiplier = 1;
         if (sizeStr.endsWith("k")) {
             multiplier = 1024;
@@ -176,7 +147,7 @@ public class FileFindCommand implements CliCommand, Callable<Integer> {
     }
 
     private long parseNewer(String newerStr) {
-        newerStr = newerStr.toLowerCase();
+        newerStr = newerStr.toLowerCase(Locale.ROOT);
         if (newerStr.endsWith("d")) {
             int days = Integer.parseInt(newerStr.substring(0, newerStr.length() - 1));
             return System.currentTimeMillis() - (days * 24L * 60 * 60 * 1000);
