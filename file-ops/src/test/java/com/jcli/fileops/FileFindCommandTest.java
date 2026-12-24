@@ -82,6 +82,38 @@ class FileFindCommandTest {
     }
 
     @Test
+    void nameWildcardsTreatRegexPunctuationAsLiteral() throws Exception {
+        createFile(tempDir, "x[1]+a.java", "x");
+        createFile(tempDir, "x1a.java", "x");
+        createFile(tempDir, "x[1]+aXjava", "x");
+        createFile(tempDir, "x[1]+ab.java", "x");
+
+        FileFindCommand cmd = new FileFindCommand();
+        int rc = cmd.execute(new String[]{"--dir", tempDir.toString(), "--name", "*[1]+?.java"});
+
+        assertEquals(0, rc);
+        assertTrue(output().contains("x[1]+a.java"));
+        assertFalse(output().contains("x1a.java"));
+        assertFalse(output().contains("x[1]+aXjava"));
+        assertFalse(output().contains("x[1]+ab.java"));
+    }
+
+    @Test
+    void depthLimitNeverReportsDirectoriesAsFiles() throws Exception {
+        createFile(tempDir, "a.txt", "abc");
+        createFile(tempDir, "sub.txt/other.txt", "abc");
+        createFile(tempDir, "too-small.txt", "ab");
+        createFile(tempDir, "too-large.txt", "abcd");
+
+        FileFindCommand cmd = new FileFindCommand();
+        int rc = cmd.execute(new String[]{"--dir", tempDir.toString(), "--depth", "1",
+                "--ext", "TXT", "--size-gt", "2", "--size-lt", "4"});
+
+        assertEquals(0, rc);
+        assertEquals(tempDir.resolve("a.txt").toAbsolutePath().toString(), output().trim());
+    }
+
+    @Test
     void testFindBySize() throws Exception {
         createFile(tempDir, "small.txt", "ab");
         createFile(tempDir, "big.txt", "0123456789".repeat(100));
