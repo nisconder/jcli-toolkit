@@ -77,6 +77,15 @@ subprojects {
     }
 }
 
+// Keep local and CI checks identical. The root project has no Java sources.
+tasks.register('lint') {
+    group = 'verification'
+    description = 'Run Checkstyle and SpotBugs on production code in all JCLI modules.'
+    dependsOn subprojects.collectMany { sub ->
+        [sub.tasks.named('checkstyleMain'), sub.tasks.named('spotbugsMain')]
+    }
+}
+
 project(':core') {
     jacocoTestCoverageVerification {
         violationRules {
