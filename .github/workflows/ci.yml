@@ -34,7 +34,7 @@ jobs:
     - name: Upload shadow JAR
       uses: actions/upload-artifact@v4
       with:
-        name: jcli-toolkit-jar
+        name: jcli-toolkit-jar-${{ matrix.os }}-jdk${{ matrix.java }}
         path: cli-entry/build/libs/*.jar
 
   lint:
