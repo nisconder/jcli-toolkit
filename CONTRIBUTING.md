@@ -194,6 +194,10 @@ refactor: improve command parsing logic
 
 ## 代码质量
 
+### 一次检查所有模块的生产代码
+
+在根目录运行 `./gradlew lint`。Windows PowerShell 使用 `.\gradlew.bat lint`。这个任务与 CI 一致，汇总各模块的 Checkstyle 和 SpotBugs。测试和覆盖率仍由 `build` 验证。
+
 ### 运行 Checkstyle
 
 ```bash
